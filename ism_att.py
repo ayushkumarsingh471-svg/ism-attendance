@@ -526,9 +526,7 @@ t_attendance = f"{safe_uid}_attendance"
 t_settings = f"{safe_uid}_settings"
 t_details = f"{safe_uid}_student_details"
 
-PHOTO_DIR = f"photos_{USER_ID}"
 LOGO_FILE = f"logo_{USER_ID}.png"
-os.makedirs(PHOTO_DIR, exist_ok=True)
 
 def init_user_db():
     with engine.begin() as conn:
@@ -536,7 +534,15 @@ def init_user_db():
         conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_subjects} (id SERIAL PRIMARY KEY, subject_name TEXT UNIQUE)'))
         conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_attendance} (id SERIAL PRIMARY KEY, student_id INTEGER, subject_id INTEGER, date TEXT, status TEXT, UNIQUE(student_id, subject_id, date))'))
         conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_settings} (key TEXT PRIMARY KEY, value TEXT)'))
-        conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_details} (reg_no TEXT PRIMARY KEY, email TEXT, contact TEXT, parent_name TEXT, parent_contact TEXT, res_type TEXT)'))
+        conn.execute(text(f'''CREATE TABLE IF NOT EXISTS {t_details} (
+            reg_no TEXT PRIMARY KEY,
+            email TEXT,
+            contact TEXT,
+            parent_name TEXT,
+            parent_contact TEXT,
+            res_type TEXT,
+            photo_data TEXT
+        )'''))
         
         res = conn.execute(text(f"SELECT COUNT(*) FROM {t_subjects}")).fetchone()[0]
         if res == 0:
@@ -586,12 +592,10 @@ def get_image_base64(img_path):
 def get_student_photo_url(reg_no):
     reg_str = str(reg_no).strip()
     if reg_str.endswith('.0'): reg_str = reg_str[:-2]
-    if os.path.exists(PHOTO_DIR):
-        for fname in os.listdir(PHOTO_DIR):
-            if fname.rsplit('.', 1)[0].lower() == reg_str.lower():
-                ext = fname.rsplit('.', 1)[1].lower()
-                path = os.path.join(PHOTO_DIR, fname)
-                return f"data:image/{ext};base64,{get_image_base64(path)}"
+    with engine.begin() as conn:
+        res = conn.execute(text(f"SELECT photo_data FROM {t_details} WHERE reg_no=:r"), {"r": reg_str}).fetchone()
+    if res and res[0]:
+        return res[0]
     return "https://cdn-icons-png.flaticon.com/512/3135/3135715.png"
 
 # --- HEADER SECTION ---
@@ -1201,7 +1205,7 @@ elif menu == "👥 Manage Students":
                     st.warning("Please select a file first.")
 
     with c4:
-        st.markdown("<h4 style='color:white;'>📸 Upload Photo & Student Profile Details</h4>", unsafe_allow_html=True)
+        st.markdown("<h4 style='color:white;'>📸 Upload Photo & Student Profile Details (Cloud Secured)</h4>", unsafe_allow_html=True)
         
         st_list_db = pd.read_sql(f"SELECT reg_no, name FROM {t_students} ORDER BY name ASC", engine)
         st_dropdown_opts = [f"{r['reg_no']} - {r['name']}" for _, r in st_list_db.iterrows()]
@@ -1221,7 +1225,7 @@ elif menu == "👥 Manage Students":
             st.markdown("<div style='color:#fcd34d; font-size:15px; font-weight:900; margin-top:8px;'>📌 Select Student Residence Type:</div>", unsafe_allow_html=True)
             res_input = st.radio("Residence Type", ["🏠 HOSTELER (Hostel Resident)", "🚌 DAY SCHOLAR (Regular / Up-Down)"], horizontal=True, label_visibility="collapsed")
             
-            if st.form_submit_button("Save Complete Profile & Photo", type="primary"):
+            if st.form_submit_button("Save Complete Profile & Cloud Photo", type="primary"):
                 target_reg = ""
                 if sel_student_drop != "--- Select From List ---":
                     target_reg = sel_student_drop.split(" - ")[0].strip()
@@ -1229,23 +1233,28 @@ elif menu == "👥 Manage Students":
                     target_reg = reg_input.strip()
                     
                 if target_reg:
+                    encoded_img = None
                     if photo_file:
-                        for old_f in os.listdir(PHOTO_DIR):
-                            if old_f.rsplit('.', 1)[0].lower() == target_reg.lower():
-                                try: os.remove(os.path.join(PHOTO_DIR, old_f))
-                                except: pass
                         ext = photo_file.name.split('.')[-1].lower()
-                        with open(os.path.join(PHOTO_DIR, f"{target_reg}.{ext}"), "wb") as f: f.write(photo_file.getbuffer())
+                        encoded_img = f"data:image/{ext};base64,{base64.b64encode(photo_file.getbuffer()).decode('utf-8')}"
                     
                     with engine.begin() as conn:
-                        conn.execute(text(f"""
-                            INSERT INTO {t_details} (reg_no, email, contact, parent_name, parent_contact, res_type) 
-                            VALUES (:r, :e, :c, :pn, :pc, :rt)
-                            ON CONFLICT (reg_no) 
-                            DO UPDATE SET email = EXCLUDED.email, contact = EXCLUDED.contact, parent_name = EXCLUDED.parent_name, parent_contact = EXCLUDED.parent_contact, res_type = EXCLUDED.res_type
-                        """), {"r": target_reg, "e": email_input.strip(), "c": contact_input.strip(), "pn": p_name_input.strip(), "pc": p_contact_input.strip(), "rt": res_input})
+                        if encoded_img:
+                            conn.execute(text(f"""
+                                INSERT INTO {t_details} (reg_no, email, contact, parent_name, parent_contact, res_type, photo_data) 
+                                VALUES (:r, :e, :c, :pn, :pc, :rt, :pd)
+                                ON CONFLICT (reg_no) 
+                                DO UPDATE SET email = EXCLUDED.email, contact = EXCLUDED.contact, parent_name = EXCLUDED.parent_name, parent_contact = EXCLUDED.parent_contact, res_type = EXCLUDED.res_type, photo_data = EXCLUDED.photo_data
+                            """), {"r": target_reg, "e": email_input.strip(), "c": contact_input.strip(), "pn": p_name_input.strip(), "pc": p_contact_input.strip(), "rt": res_input, "pd": encoded_img})
+                        else:
+                            conn.execute(text(f"""
+                                INSERT INTO {t_details} (reg_no, email, contact, parent_name, parent_contact, res_type) 
+                                VALUES (:r, :e, :c, :pn, :pc, :rt)
+                                ON CONFLICT (reg_no) 
+                                DO UPDATE SET email = EXCLUDED.email, contact = EXCLUDED.contact, parent_name = EXCLUDED.parent_name, parent_contact = EXCLUDED.parent_contact, res_type = EXCLUDED.res_type
+                            """), {"r": target_reg, "e": email_input.strip(), "c": contact_input.strip(), "pn": p_name_input.strip(), "pc": p_contact_input.strip(), "rt": res_input})
                     
-                    st.success(f"✅ Complete profile & photo permanently locked for Reg No: {target_reg}!")
+                    st.success(f"✅ Complete profile & cloud photo permanently locked for Reg No: {target_reg}!")
                     st.rerun()
                 else: 
                     st.error("⚠️ Please select a student from the list or enter Reg No.")
