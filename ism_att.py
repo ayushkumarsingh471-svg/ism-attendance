@@ -1,16 +1,15 @@
 import streamlit as st
-import sqlite3
 import pandas as pd
 from datetime import datetime, date
 import calendar
 import io
 import os
 import base64
+from sqlalchemy import create_engine, text
 
 # --- 1. PAGE SETUP & SAFE CSS ---
 st.set_page_config(layout="wide", page_title="ISM Attendance ERP", page_icon="🎓", initial_sidebar_state="expanded")
 
-# 🔥 SAFE ANTI-BRANDING & ZERO TOP WHITE GAP CSS 🔥
 st.markdown("""<style>
 /* Remove Top White Gap & Align Seamlessly with Sidebar */
 header[data-testid="stHeader"] {
@@ -81,7 +80,7 @@ footer { visibility: hidden !important; display: none !important; }
     z-index: 999999 !important;
 }
 
-/* SIDEBAR NAVIGATION: EVERY ITEM HAS A UNIQUE VIBRANT COLOR */
+/* SIDEBAR NAVIGATION: UNIQUE VIBRANT COLORS FOR EACH ITEM */
 section[data-testid="stSidebar"] div[role="radiogroup"] {
     display: flex !important;
     flex-direction: column !important;
@@ -246,7 +245,7 @@ div[class*="st-key-reg_search_box"] label {
     text-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
 }
 
-/* FORM & TAB RADIOGROUPS (MANAGE STUDENTS & RESET TAB) RED TO GREEN */
+/* FORM & TAB RADIOGROUPS (RED TO GREEN INTERACTIVE TILES) */
 div[role="radiogroup"]:not(section[data-testid="stSidebar"] div[role="radiogroup"]) {
     display: flex !important;
     flex-direction: row !important;
@@ -300,7 +299,7 @@ div[role="radiogroup"]:not(section[data-testid="stSidebar"] div[role="radiogroup
     box-shadow: 0 15px 35px rgba(56, 189, 248, 0.25) !important;
 }
 
-/* 🔥 10. COLORFUL ROYAL BLUE HEADERS & SKY BLUE STUDENT DATA CELLS IN BOTH TABLES 🔥 */
+/* TABLES: ROYAL BLUE GRADIENT HEADERS & SKY BLUE STUDENT DATA CELLS */
 .excel-table-container { overflow-x: auto; max-height: 620px; border: 2px solid #38bdf8; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
 .excel-table { width: 100%; border-collapse: collapse; background: #e0f2fe; font-size: 14px; white-space: nowrap; }
 .excel-table th { 
@@ -366,12 +365,25 @@ div[role="radiogroup"]:not(section[data-testid="stSidebar"] div[role="radiogroup
 <div class="inner-icon" style="left: 68%; animation-delay: 4s; font-size: 80px;">✅</div>
 </div>""", unsafe_allow_html=True)
 
-# --- 2. MASTER USER DATABASE ---
-MASTER_DB = 'master_users.db'
+# --- 2. CLOUD DATABASE CONNECTION (Neon DB / PostgreSQL) ---
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    st.error("❌ DATABASE_URL environment variable is missing! Please set it in Render settings.")
+    st.stop()
+
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+engine = create_engine(DATABASE_URL)
+
 def init_master_db():
-    conn = sqlite3.connect(MASTER_DB)
-    conn.execute('CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password TEXT)')
-    conn.commit(); conn.close()
+    with engine.begin() as conn:
+        conn.execute(text('''
+            CREATE TABLE IF NOT EXISTS master_users (
+                username TEXT PRIMARY KEY, 
+                password TEXT
+            )
+        '''))
 
 init_master_db()
 
@@ -456,7 +468,7 @@ Welcome to the professional Multi-Tenant Attendance ERP Platform. This portal pr
 </p>
 <div style="background: rgba(7, 13, 24, 0.7); padding: 20px; border-radius: 14px; border-left: 4px solid #38bdf8; margin-top: 30px; border: 1px solid rgba(56, 189, 248, 0.15); box-shadow: inset 0 0 15px rgba(0,0,0,0.5);">
 <b style="color: #38bdf8; font-size: 15px;">💡 Multi-Tenant Isolation Feature:</b><br>
-<span style="font-size: 13px; color: #e2e8f0; display: inline-block; margin-top: 8px; line-height: 1.6;">Every class, course coordinator, or administrator can register a custom User ID to instantiate a clean, completely independent localized database.</span>
+<span style="font-size: 13px; color: #e2e8f0; display: inline-block; margin-top: 8px; line-height: 1.6;">Every class, course coordinator, or administrator can register a custom User ID to instantiate a clean, completely independent cloud database schema.</span>
 </div>
 </div>""", unsafe_allow_html=True)
         
@@ -472,9 +484,8 @@ Welcome to the professional Multi-Tenant Attendance ERP Platform. This portal pr
                 submitted = st.form_submit_button("SECURE LOGIN", type="primary", use_container_width=True)
                 
                 if submitted:
-                    conn = sqlite3.connect(MASTER_DB)
-                    res = conn.execute("SELECT * FROM users WHERE username=? AND password=?", (l_user.strip(), l_pass)).fetchone()
-                    conn.close()
+                    with engine.begin() as conn:
+                        res = conn.execute(text("SELECT * FROM master_users WHERE username=:u AND password=:p"), {"u": l_user.strip(), "p": l_pass}).fetchone()
                     if res:
                         st.session_state.logged_in = True
                         st.session_state.current_user = l_user.strip()
@@ -490,14 +501,12 @@ Welcome to the professional Multi-Tenant Attendance ERP Platform. This portal pr
                 
                 if reg_submitted:
                     if n_user and n_pass:
-                        conn = sqlite3.connect(MASTER_DB)
                         try:
-                            conn.execute("INSERT INTO users (username, password) VALUES (?, ?)", (n_user.strip(), n_pass))
-                            conn.commit()
+                            with engine.begin() as conn:
+                                conn.execute(text("INSERT INTO master_users (username, password) VALUES (:u, :p)"), {"u": n_user.strip(), "p": n_pass})
                             st.success(f"✅ Registered '{n_user}' successfully! Please switch to the Login tab.")
-                        except sqlite3.IntegrityError:
+                        except Exception:
                             st.error("⚠️ This User ID already exists. Try another name.")
-                        conn.close()
                     else:
                         st.error("Both fields are required.")
     st.stop()
@@ -506,42 +515,39 @@ Welcome to the professional Multi-Tenant Attendance ERP Platform. This portal pr
 # TENANT SPACE ISOLATION CONFIGURATION (AFTER LOGIN)
 # =========================================================================
 USER_ID = st.session_state.current_user
-DB_NAME = f"database_{USER_ID}.db"
+
+def get_safe_prefix(uid):
+    return "".join(c for c in uid if c.isalnum() or c == '_').lower()
+
+safe_uid = get_safe_prefix(USER_ID)
+t_students = f"{safe_uid}_students"
+t_subjects = f"{safe_uid}_subjects"
+t_attendance = f"{safe_uid}_attendance"
+t_settings = f"{safe_uid}_settings"
+t_details = f"{safe_uid}_student_details"
+
 PHOTO_DIR = f"photos_{USER_ID}"
 LOGO_FILE = f"logo_{USER_ID}.png"
 os.makedirs(PHOTO_DIR, exist_ok=True)
 
 def init_user_db():
-    conn = sqlite3.connect(DB_NAME)
-    c = conn.cursor()
-    c.execute('CREATE TABLE IF NOT EXISTS students (id INTEGER PRIMARY KEY, reg_no TEXT UNIQUE, roll_no TEXT, name TEXT)')
-    c.execute('CREATE TABLE IF NOT EXISTS subjects (id INTEGER PRIMARY KEY, subject_name TEXT UNIQUE)')
-    c.execute('''CREATE TABLE IF NOT EXISTS attendance (
-            id INTEGER PRIMARY KEY, student_id INTEGER, subject_id INTEGER, date TEXT, status TEXT,
-            UNIQUE(student_id, subject_id, date))''')
-    c.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)')
-    
-    c.execute('''CREATE TABLE IF NOT EXISTS student_details (
-            reg_no TEXT PRIMARY KEY,
-            email TEXT,
-            contact TEXT,
-            parent_name TEXT,
-            parent_contact TEXT,
-            res_type TEXT
-    )''')
-    
-    c.execute("SELECT COUNT(*) FROM subjects")
-    if c.fetchone()[0] == 0:
-        for sub in ['SAD', 'PST&PC', 'NT', 'BE', 'OS&UNIX LAB', 'PROG IN C LAB']:
-            c.execute('INSERT OR IGNORE INTO subjects (subject_name) VALUES (?)', (sub,))
-    conn.commit(); conn.close()
+    with engine.begin() as conn:
+        conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_students} (id SERIAL PRIMARY KEY, reg_no TEXT UNIQUE, roll_no TEXT, name TEXT)'))
+        conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_subjects} (id SERIAL PRIMARY KEY, subject_name TEXT UNIQUE)'))
+        conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_attendance} (id SERIAL PRIMARY KEY, student_id INTEGER, subject_id INTEGER, date TEXT, status TEXT, UNIQUE(student_id, subject_id, date))'))
+        conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_settings} (key TEXT PRIMARY KEY, value TEXT)'))
+        conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_details} (reg_no TEXT PRIMARY KEY, email TEXT, contact TEXT, parent_name TEXT, parent_contact TEXT, res_type TEXT)'))
+        
+        res = conn.execute(text(f"SELECT COUNT(*) FROM {t_subjects}")).fetchone()[0]
+        if res == 0:
+            for sub in ['SAD', 'PST&PC', 'NT', 'BE', 'OS&UNIX LAB', 'PROG IN C LAB']:
+                conn.execute(text(f"INSERT INTO {t_subjects} (subject_name) VALUES (:sub) ON CONFLICT DO NOTHING"), {"sub": sub})
 
 init_user_db()
 
 def get_student_details(reg_no):
-    conn = sqlite3.connect(DB_NAME)
-    res = conn.execute("SELECT email, contact, parent_name, parent_contact, res_type FROM student_details WHERE reg_no=?", (reg_no,)).fetchone()
-    conn.close()
+    with engine.begin() as conn:
+        res = conn.execute(text(f"SELECT email, contact, parent_name, parent_contact, res_type FROM {t_details} WHERE reg_no=:r"), {"r": reg_no}).fetchone()
     if res:
         return {
             "email": res[0] if res[0] else f"student@{reg_no.lower()}.ism.ac.in",
@@ -559,20 +565,17 @@ def get_student_details(reg_no):
     }
 
 def get_setting(key, default_val):
-    conn = sqlite3.connect(DB_NAME)
-    res = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    conn.close()
+    with engine.begin() as conn:
+        res = conn.execute(text(f"SELECT value FROM {t_settings} WHERE key=:k"), {"k": key}).fetchone()
     return res[0] if res else default_val
 
 def set_setting(key, value):
-    conn = sqlite3.connect(DB_NAME)
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
-    conn.commit(); conn.close()
+    with engine.begin() as conn:
+        conn.execute(text(f"INSERT INTO {t_settings} (key, value) VALUES (:k, :v) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"), {"k": key, "v": value})
 
 def get_subjects():
-    conn = sqlite3.connect(DB_NAME)
-    rows = conn.execute("SELECT subject_name FROM subjects ORDER BY subject_name").fetchall()
-    conn.close()
+    with engine.begin() as conn:
+        rows = conn.execute(text(f"SELECT subject_name FROM {t_subjects} ORDER BY subject_name")).fetchall()
     return [r[0] for r in rows] if rows else ["No Subjects Found"]
 
 def get_image_base64(img_path):
@@ -610,7 +613,7 @@ st.markdown(f"""<div style="display:flex; align-items:center; background: #0f172
 </div>
 </div>""", unsafe_allow_html=True)
 
-# --- SIDEBAR NAV WITH LOGO & FLOATING ANIMATIONS ---
+# --- SIDEBAR NAV WITH BIG LOGO & MULTI-COLORED MENU ITEMS ---
 st.sidebar.markdown("""
 <div class="sidebar-anim-container">
     <div class="sb-icon" style="left: 10%; animation-delay: 0s;">🎓</div>
@@ -662,11 +665,16 @@ if menu == "📊 Dashboard":
     month_num = list(calendar.month_name).index(sel_month)
     date_pattern = f"{sel_year}-{month_num:02d}-%"
     
-    conn = sqlite3.connect(DB_NAME)
-    total_students = conn.execute("SELECT COUNT(id) FROM students").fetchone()[0] or 0
-    tc_count = conn.execute("SELECT COUNT(DISTINCT date) FROM attendance WHERE subject_id=(SELECT id FROM subjects WHERE subject_name=?) AND date LIKE ?", (sel_sub, date_pattern)).fetchone()[0] or 0
-    present_today = conn.execute("SELECT COUNT(date) FROM attendance WHERE subject_id=(SELECT id FROM subjects WHERE subject_name=?) AND date=? AND status='Present'", (sel_sub, str(target_date))).fetchone()[0] or 0
-    conn.close()
+    with engine.begin() as conn:
+        total_students = conn.execute(text(f"SELECT COUNT(id) FROM {t_students}")).fetchone()[0] or 0
+        sub_id_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": sel_sub}).fetchone()
+        sub_id = sub_id_res[0] if sub_id_res else None
+        
+        tc_count = 0
+        present_today = 0
+        if sub_id:
+            tc_count = conn.execute(text(f"SELECT COUNT(DISTINCT date) FROM {t_attendance} WHERE subject_id=:sid AND date LIKE :d"), {"sid": sub_id, "d": date_pattern}).fetchone()[0] or 0
+            present_today = conn.execute(text(f"SELECT COUNT(date) FROM {t_attendance} WHERE subject_id=:sid AND date=:dt AND status='Present'"), {"sid": sub_id, "dt": str(target_date)}).fetchone()[0] or 0
     
     st.markdown("<br>", unsafe_allow_html=True)
     c1, c2, c3, c4 = st.columns(4)
@@ -690,9 +698,7 @@ elif menu == "📝 Mark Attendance":
     sel_sub = col_c.selectbox("Subject", get_subjects())
     target_date = col_d.date_input("Date", date.today())
 
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    students_df = pd.read_sql("SELECT id, reg_no, roll_no, name FROM students ORDER BY CAST(roll_no AS INTEGER) ASC", conn)
+    students_df = pd.read_sql(f"SELECT id, reg_no, roll_no, name FROM {t_students} ORDER BY CAST(roll_no AS INTEGER) ASC", engine)
     student_list = students_df.values.tolist() if not students_df.empty else []
     
     if student_list:
@@ -762,15 +768,31 @@ elif menu == "📝 Mark Attendance":
             b1, b2 = st.columns(2)
             with b1:
                 if st.button("🟢 MARK PRESENT (P)", key="present_btn", type="primary", use_container_width=True):
-                    cursor.execute("INSERT OR REPLACE INTO attendance (student_id, subject_id, date, status) VALUES (?, (SELECT id FROM subjects WHERE subject_name=?), ?, 'Present')", (s_id, sel_sub, str(target_date)))
-                    conn.commit()
+                    with engine.begin() as conn:
+                        sub_id_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": sel_sub}).fetchone()
+                        sub_id = sub_id_res[0] if sub_id_res else None
+                        if sub_id:
+                            conn.execute(text(f"""
+                                INSERT INTO {t_attendance} (student_id, subject_id, date, status) 
+                                VALUES (:sid, :subid, :dt, 'Present')
+                                ON CONFLICT (student_id, subject_id, date) 
+                                DO UPDATE SET status = 'Present'
+                            """), {"sid": s_id, "subid": sub_id, "dt": str(target_date)})
                     st.toast(f"{s_name} Marked PRESENT", icon="🟢")
                     if st.session_state.current_idx < len(student_list) - 1: st.session_state.current_idx += 1
                     st.rerun()
             with b2:
                 if st.button("🔴 MARK ABSENT (A)", key="absent_btn", type="secondary", use_container_width=True):
-                    cursor.execute("INSERT OR REPLACE INTO attendance (student_id, subject_id, date, status) VALUES (?, (SELECT id FROM subjects WHERE subject_name=?), ?, 'Absent')", (s_id, sel_sub, str(target_date)))
-                    conn.commit()
+                    with engine.begin() as conn:
+                        sub_id_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": sel_sub}).fetchone()
+                        sub_id = sub_id_res[0] if sub_id_res else None
+                        if sub_id:
+                            conn.execute(text(f"""
+                                INSERT INTO {t_attendance} (student_id, subject_id, date, status) 
+                                VALUES (:sid, :subid, :dt, 'Absent')
+                                ON CONFLICT (student_id, subject_id, date) 
+                                DO UPDATE SET status = 'Absent'
+                            """), {"sid": s_id, "subid": sub_id, "dt": str(target_date)})
                     st.toast(f"{s_name} Marked ABSENT", icon="🔴")
                     if st.session_state.current_idx < len(student_list) - 1: st.session_state.current_idx += 1
                     st.rerun()
@@ -808,7 +830,6 @@ elif menu == "📝 Mark Attendance":
                 
     else:
         st.warning("No students available. Go to Manage Students to import records.")
-    conn.close()
 
 # =========================================================================
 # TAB 3: ATTENDANCE TABLE
@@ -825,17 +846,26 @@ elif menu == "📅 Attendance Table":
     month_num = list(calendar.month_name).index(sel_month)
     date_pattern = f"{sel_year}-{month_num:02d}-%"
     
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    students_df = pd.read_sql("SELECT id, reg_no, roll_no, name FROM students ORDER BY CAST(roll_no AS INTEGER) ASC", conn)
+    students_df = pd.read_sql(f"SELECT id, reg_no, roll_no, name FROM {t_students} ORDER BY CAST(roll_no AS INTEGER) ASC", engine)
     
     if not students_df.empty:
         num_days = calendar.monthrange(sel_year, month_num)[1]
-        att_records = cursor.execute("""
-            SELECT s.reg_no, a.date, a.status FROM attendance a JOIN students s ON a.student_id = s.id
-            WHERE a.subject_id = (SELECT id FROM subjects WHERE subject_name = ?) AND a.date LIKE ?
-        """, (sel_sub, date_pattern)).fetchall()
-        
+        with engine.begin() as conn:
+            sub_id_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": sel_sub}).fetchone()
+            sub_id = sub_id_res[0] if sub_id_res else None
+            
+            att_records = []
+            if sub_id:
+                att_records = conn.execute(text(f"""
+                    SELECT s.reg_no, a.date, a.status FROM {t_attendance} a 
+                    JOIN {t_students} s ON a.student_id = s.id
+                    WHERE a.subject_id = :sid AND a.date LIKE :d
+                """), {"sid": sub_id, "d": date_pattern}).fetchall()
+                
+                tc_count = conn.execute(text(f"SELECT COUNT(DISTINCT date) FROM {t_attendance} WHERE subject_id=:sid AND date LIKE :d"), {"sid": sub_id, "d": date_pattern}).fetchone()[0] or 0
+            else:
+                tc_count = 0
+                
         att_map = {}
         for r_no, d_str, stat in att_records:
             try:
@@ -843,8 +873,6 @@ elif menu == "📅 Attendance Table":
                 if r_no not in att_map: att_map[r_no] = {}
                 att_map[r_no][day_idx] = 'P' if stat == 'Present' else 'A'
             except: pass
-            
-        tc_count = cursor.execute("SELECT COUNT(DISTINCT date) FROM attendance WHERE subject_id=(SELECT id FROM subjects WHERE subject_name=?) AND date LIKE ?", (sel_sub, date_pattern)).fetchone()[0] or 0
             
         html_grid = '<div class="excel-table-container"><table class="excel-table">'
         html_grid += '<tr><th class="sticky-col-1">Reg No</th><th class="sticky-col-2">Roll</th><th class="sticky-col-3" style="text-align:left;">Student Name</th>'
@@ -880,10 +908,9 @@ elif menu == "📅 Attendance Table":
         st.markdown(html_grid, unsafe_allow_html=True)
     else:
         st.info("No data found. Please add records.")
-    conn.close()
 
 # =========================================================================
-# TAB 4: 📑 MONTHLY COMPILE REPORT (🔥 100% SKY BLUE & ROYAL BLUE GRADIENT TABLE 🔥)
+# TAB 4: 📑 MONTHLY COMPILE REPORT
 # =========================================================================
 elif menu == "📑 Monthly Compile Report":
     st.markdown("<h3 style='color:white;'>📑 Consolidated Monthly Attendance & Percentage Report</h3>", unsafe_allow_html=True)
@@ -896,28 +923,27 @@ elif menu == "📑 Monthly Compile Report":
     month_num = list(calendar.month_name).index(sel_month)
     date_pattern = f"{sel_year}-{month_num:02d}-%"
     
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    students_df = pd.read_sql("SELECT id, reg_no, roll_no, name FROM students ORDER BY CAST(roll_no AS INTEGER) ASC", conn)
+    students_df = pd.read_sql(f"SELECT id, reg_no, roll_no, name FROM {t_students} ORDER BY CAST(roll_no AS INTEGER) ASC", engine)
     subjects = get_subjects()
     
     if not students_df.empty and subjects and subjects[0] != "No Subjects Found":
         sub_map = {}
         sub_total_classes = {}
-        for sub in subjects:
-            res = cursor.execute("SELECT id FROM subjects WHERE subject_name=?", (sub,)).fetchone()
-            if res:
-                sub_id = res[0]
-                sub_map[sub] = sub_id
-                cnt = cursor.execute("SELECT COUNT(DISTINCT date) FROM attendance WHERE subject_id=? AND date LIKE ?", (sub_id, date_pattern)).fetchone()[0] or 0
-                sub_total_classes[sub] = cnt
-                
-        att_rows = cursor.execute("""
-            SELECT student_id, subject_id, COUNT(*) FROM attendance 
-            WHERE status='Present' AND date LIKE ? 
-            GROUP BY student_id, subject_id
-        """, (date_pattern,)).fetchall()
-        
+        with engine.begin() as conn:
+            for sub in subjects:
+                res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": sub}).fetchone()
+                if res:
+                    sub_id = res[0]
+                    sub_map[sub] = sub_id
+                    cnt = conn.execute(text(f"SELECT COUNT(DISTINCT date) FROM {t_attendance} WHERE subject_id=:sid AND date LIKE :d"), {"sid": sub_id, "d": date_pattern}).fetchone()[0] or 0
+                    sub_total_classes[sub] = cnt
+                    
+            att_rows = conn.execute(text(f"""
+                SELECT student_id, subject_id, COUNT(*) FROM {t_attendance} 
+                WHERE status='Present' AND date LIKE :d 
+                GROUP BY student_id, subject_id
+            """), {"d": date_pattern}).fetchall()
+            
         present_map = {}
         for s_id, sub_id, cnt in att_rows:
             present_map[(s_id, sub_id)] = cnt
@@ -953,7 +979,6 @@ elif menu == "📑 Monthly Compile Report":
         
         st.markdown("<br>", unsafe_allow_html=True)
         
-        # 🔥 GENERATE CUSTOM HTML TABLE TO GUARANTEE 100% SKY BLUE & ROYAL BLUE GRADIENT HEADERS ("monthly wala ka... color") 🔥
         html_report = '<div class="excel-table-container"><table class="excel-table"><tr>'
         for col_idx, col_name in enumerate(report_df.columns):
             if col_idx == 0: html_report += f'<th class="sticky-col-1">{col_name}</th>'
@@ -971,7 +996,6 @@ elif menu == "📑 Monthly Compile Report":
                 elif col_idx == 1: html_report += f'<td class="sticky-col-2">{val_str}</td>'
                 elif col_idx == 2: html_report += f'<td class="sticky-col-3" style="text-align:left !important;">{val_str}</td>'
                 elif "%" in str(report_df.columns[col_idx]) or col_idx == len(r_val.values)-1:
-                    # स्पेशल हाईलाइटिंग % और Overall % के लिए
                     html_report += f'<td style="color:#0284c7 !important; font-weight:900 !important; background-color:rgba(56,189,248,0.18) !important;">{val_str}</td>'
                 else: html_report += f'<td>{val_str}</td>'
             html_report += '</tr>'
@@ -1046,11 +1070,10 @@ elif menu == "📑 Monthly Compile Report":
                 use_container_width=True
             )
         except ImportError:
-            c_pdf.info("💡 To enable direct .PDF downloads, open terminal and run: `pip install reportlab`")
+            c_pdf.info("💡 To enable direct .PDF downloads, run: pip install reportlab")
             
     else:
         st.info("No records or subjects found for the selected period.")
-    conn.close()
 
 # =========================================================================
 # TAB 5: 🧹 RESET / CLEAR ATTENDANCE
@@ -1068,9 +1091,7 @@ elif menu == "🧹 Reset / Clear Attendance":
         st.markdown("<br>", unsafe_allow_html=True)
         rc1, rc2, rc3 = st.columns(3)
         
-        conn = sqlite3.connect(DB_NAME)
-        students_df = pd.read_sql("SELECT reg_no, name FROM students ORDER BY name ASC", conn)
-        conn.close()
+        students_df = pd.read_sql(f"SELECT reg_no, name FROM {t_students} ORDER BY name ASC", engine)
         
         st_opts = [f"{r['reg_no']} - {r['name']}" for _, r in students_df.iterrows()]
         sel_reset_st = rc1.selectbox("Select Student (For Single Student Reset)", ["--- Select Student ---"] + st_opts)
@@ -1079,47 +1100,42 @@ elif menu == "🧹 Reset / Clear Attendance":
         clr_date = rc3.date_input("Select Date (For Date Reset)", date.today())
         
         if st.form_submit_button("⚠️ Execute Purge / Reset Records", type="primary"):
-            conn = sqlite3.connect(DB_NAME)
-            cursor = conn.cursor()
-            
-            if "Single Student" in r_type:
-                if sel_reset_st != "--- Select Student ---":
-                    clr_reg = sel_reset_st.split(" - ")[0].strip()
-                    cursor.execute("SELECT id FROM students WHERE reg_no=?", (clr_reg,))
-                    s_res = cursor.fetchone()
-                    if s_res:
-                        s_id = s_res[0]
-                        if clr_sub == "All Subjects": cursor.execute("DELETE FROM attendance WHERE student_id=?", (s_id,))
-                        else: cursor.execute("DELETE FROM attendance WHERE student_id=? AND subject_id=(SELECT id FROM subjects WHERE subject_name=?)", (s_id, clr_sub))
-                        rows_deleted = cursor.rowcount
-                        conn.commit()
-                        st.success(f"✅ Purged {rows_deleted} attendance logs for Student Reg No: {clr_reg}.")
-                    else: st.error("❌ Student Reg No not found.")
-                else: st.error("⚠️ Please select a Student from the dropdown first.")
-                
-            elif "Entire Class" in r_type:
-                if clr_sub == "All Subjects":
-                    cursor.execute("DELETE FROM attendance")
-                    rows_deleted = cursor.rowcount
-                    conn.commit()
-                    st.warning(f"🚨 Wiped ALL attendance logs across ALL subjects ({rows_deleted} records deleted).")
-                else:
-                    cursor.execute("DELETE FROM attendance WHERE subject_id=(SELECT id FROM subjects WHERE subject_name=?)", (clr_sub,))
-                    rows_deleted = cursor.rowcount
-                    conn.commit()
-                    st.success(f"✅ Bulk reset complete! Purged {rows_deleted} attendance logs for entire class in subject '{clr_sub}'.")
+            with engine.begin() as conn:
+                if "Single Student" in r_type:
+                    if sel_reset_st != "--- Select Student ---":
+                        clr_reg = sel_reset_st.split(" - ")[0].strip()
+                        s_res = conn.execute(text(f"SELECT id FROM {t_students} WHERE reg_no=:r"), {"r": clr_reg}).fetchone()
+                        if s_res:
+                            s_id = s_res[0]
+                            if clr_sub == "All Subjects":
+                                res_del = conn.execute(text(f"DELETE FROM {t_attendance} WHERE student_id=:sid"), {"sid": s_id})
+                            else:
+                                sub_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": clr_sub}).fetchone()
+                                if sub_res:
+                                    res_del = conn.execute(text(f"DELETE FROM {t_attendance} WHERE student_id=:sid AND subject_id=:subid"), {"sid": s_id, "subid": sub_res[0]})
+                            st.success(f"✅ Purged attendance logs for Student Reg No: {clr_reg}.")
+                        else: st.error("❌ Student Reg No not found.")
+                    else: st.error("⚠️ Please select a Student from the dropdown first.")
                     
-            elif "Specific Date" in r_type:
-                target_d_str = str(clr_date)
-                if clr_sub == "All Subjects":
-                    cursor.execute("DELETE FROM attendance WHERE date=?", (target_d_str,))
-                else:
-                    cursor.execute("DELETE FROM attendance WHERE date=? AND subject_id=(SELECT id FROM subjects WHERE subject_name=?)", (target_d_str, clr_sub))
-                rows_deleted = cursor.rowcount
-                conn.commit()
-                st.success(f"✅ Deleted {rows_deleted} attendance logs recorded on date {target_d_str}.")
-                
-            conn.close()
+                elif "Entire Class" in r_type:
+                    if clr_sub == "All Subjects":
+                        conn.execute(text(f"DELETE FROM {t_attendance}"))
+                        st.warning("🚨 Wiped ALL attendance logs across ALL subjects.")
+                    else:
+                        sub_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": clr_sub}).fetchone()
+                        if sub_res:
+                            conn.execute(text(f"DELETE FROM {t_attendance} WHERE subject_id=:subid"), {"subid": sub_res[0]})
+                            st.success(f"✅ Bulk reset complete! Purged attendance logs for entire class in subject '{clr_sub}'.")
+                        
+                elif "Specific Date" in r_type:
+                    target_d_str = str(clr_date)
+                    if clr_sub == "All Subjects":
+                        conn.execute(text(f"DELETE FROM {t_attendance} WHERE date=:dt"), {"dt": target_d_str})
+                    else:
+                        sub_res = conn.execute(text(f"SELECT id FROM {t_subjects} WHERE subject_name=:s"), {"s": clr_sub}).fetchone()
+                        if sub_res:
+                            conn.execute(text(f"DELETE FROM {t_attendance} WHERE date=:dt AND subject_id=:subid"), {"dt": target_d_str, "subid": sub_res[0]})
+                    st.success(f"✅ Deleted attendance logs recorded on date {target_d_str}.")
 
 # =========================================================================
 # TAB 6: MANAGE STUDENTS
@@ -1136,10 +1152,12 @@ elif menu == "👥 Manage Students":
             new_name = st.text_input("Full Name")
             if st.form_submit_button("Save Student", type="primary"):
                 if new_reg and new_name:
-                    conn = sqlite3.connect(DB_NAME)
-                    conn.execute("INSERT OR IGNORE INTO students (reg_no, roll_no, name) VALUES (?, ?, ?)", (new_reg.strip(), new_roll.strip(), new_name.strip()))
-                    conn.commit(); conn.close()
-                    st.success("Student added successfully!")
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(text(f"INSERT INTO {t_students} (reg_no, roll_no, name) VALUES (:r, :ro, :n)"), {"r": new_reg.strip(), "ro": new_roll.strip(), "n": new_name.strip()})
+                        st.success("Student added successfully!")
+                    except Exception:
+                        st.error("⚠️ Student with this Reg No already exists.")
                 else: st.error("Reg No and Name are required.")
 
     with c2:
@@ -1148,12 +1166,10 @@ elif menu == "👥 Manage Students":
             del_reg = st.text_input("Enter Reg No to Delete")
             if st.form_submit_button("Delete Student", type="primary"):
                 if del_reg:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("DELETE FROM students WHERE reg_no = ?", (del_reg.strip(),))
-                    if cursor.rowcount > 0: st.success("Record deleted.")
-                    else: st.warning("Record not found.")
-                    conn.commit(); conn.close()
+                    with engine.begin() as conn:
+                        res_del = conn.execute(text(f"DELETE FROM {t_students} WHERE reg_no=:r"), {"r": del_reg.strip()})
+                        if res_del.rowcount > 0: st.success("Record deleted.")
+                        else: st.warning("Record not found.")
 
     st.markdown("<br>", unsafe_allow_html=True)
     c3, c4 = st.columns(2)
@@ -1170,27 +1186,24 @@ elif menu == "👥 Manage Students":
                             df_clean = df_raw.iloc[:, :3].copy()
                             df_clean.columns = ['reg_no', 'roll_no', 'name']
                             df_clean = df_clean.dropna(subset=['reg_no', 'name'])
-                            conn = sqlite3.connect(DB_NAME)
-                            for _, row in df_clean.iterrows():
-                                reg = str(row['reg_no']).strip()
-                                if reg.endswith('.0'): reg = reg[:-2]
-                                roll = str(row['roll_no']).strip()
-                                if roll.endswith('.0'): roll = roll[:-2]
-                                name = str(row['name']).strip()
-                                if reg and name and reg.lower() != 'nan':
-                                    conn.execute("INSERT OR IGNORE INTO students (reg_no, roll_no, name) VALUES (?, ?, ?)", (reg, roll, name))
-                            conn.commit(); conn.close()
+                            with engine.begin() as conn:
+                                for _, row in df_clean.iterrows():
+                                    reg = str(row['reg_no']).strip()
+                                    if reg.endswith('.0'): reg = reg[:-2]
+                                    roll = str(row['roll_no']).strip()
+                                    if roll.endswith('.0'): roll = roll[:-2]
+                                    name = str(row['name']).strip()
+                                    if reg and name and reg.lower() != 'nan':
+                                        conn.execute(text(f"INSERT INTO {t_students} (reg_no, roll_no, name) VALUES (:r, :ro, :n) ON CONFLICT (reg_no) DO NOTHING"), {"r": reg, "ro": roll, "n": name})
                             st.success("Imported successfully!")
-                    except Exception as e: st.error("Error reading file.")
+                    except Exception: st.error("Error reading file.")
                 else:
                     st.warning("Please select a file first.")
 
     with c4:
         st.markdown("<h4 style='color:white;'>📸 Upload Photo & Student Profile Details</h4>", unsafe_allow_html=True)
         
-        conn = sqlite3.connect(DB_NAME)
-        st_list_db = pd.read_sql("SELECT reg_no, name FROM students ORDER BY name ASC", conn)
-        conn.close()
+        st_list_db = pd.read_sql(f"SELECT reg_no, name FROM {t_students} ORDER BY name ASC", engine)
         st_dropdown_opts = [f"{r['reg_no']} - {r['name']}" for _, r in st_list_db.iterrows()]
         
         with st.form("photo_upload_form"):
@@ -1224,13 +1237,13 @@ elif menu == "👥 Manage Students":
                         ext = photo_file.name.split('.')[-1].lower()
                         with open(os.path.join(PHOTO_DIR, f"{target_reg}.{ext}"), "wb") as f: f.write(photo_file.getbuffer())
                     
-                    conn = sqlite3.connect(DB_NAME)
-                    conn.execute("""
-                        INSERT OR REPLACE INTO student_details 
-                        (reg_no, email, contact, parent_name, parent_contact, res_type) 
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, (target_reg, email_input.strip(), contact_input.strip(), p_name_input.strip(), p_contact_input.strip(), res_input))
-                    conn.commit(); conn.close()
+                    with engine.begin() as conn:
+                        conn.execute(text(f"""
+                            INSERT INTO {t_details} (reg_no, email, contact, parent_name, parent_contact, res_type) 
+                            VALUES (:r, :e, :c, :pn, :pc, :rt)
+                            ON CONFLICT (reg_no) 
+                            DO UPDATE SET email = EXCLUDED.email, contact = EXCLUDED.contact, parent_name = EXCLUDED.parent_name, parent_contact = EXCLUDED.parent_contact, res_type = EXCLUDED.res_type
+                        """), {"r": target_reg, "e": email_input.strip(), "c": contact_input.strip(), "pn": p_name_input.strip(), "pc": p_contact_input.strip(), "rt": res_input})
                     
                     st.success(f"✅ Complete profile & photo permanently locked for Reg No: {target_reg}!")
                     st.rerun()
@@ -1263,9 +1276,8 @@ elif menu == "🏢 College Profile":
             new_admin_pass = st.text_input(f"New Password for {USER_ID}", type="password")
             if st.form_submit_button("Update Password", type="primary"):
                 if new_admin_pass:
-                    conn = sqlite3.connect(MASTER_DB)
-                    conn.execute("UPDATE users SET password=? WHERE username=?", (new_admin_pass, USER_ID))
-                    conn.commit(); conn.close()
+                    with engine.begin() as conn:
+                        conn.execute(text("UPDATE master_users SET password=:p WHERE username=:u"), {"p": new_admin_pass, "u": USER_ID})
                     st.success("Updated safely.")
                 else: st.error("Cannot be empty.")
         
@@ -1277,9 +1289,8 @@ elif menu == "🏢 College Profile":
             n_sub = st.text_input("Subject Name")
             if st.form_submit_button("Add Subject", type="primary"):
                 if n_sub:
-                    conn = sqlite3.connect(DB_NAME)
-                    conn.execute("INSERT OR IGNORE INTO subjects (subject_name) VALUES (?)", (n_sub.strip(),))
-                    conn.commit(); conn.close()
+                    with engine.begin() as conn:
+                        conn.execute(text(f"INSERT INTO {t_subjects} (subject_name) VALUES (:s) ON CONFLICT DO NOTHING"), {"s": n_sub.strip()})
                     st.success("Added!")
                     st.rerun()
         
@@ -1300,8 +1311,7 @@ elif menu == "🏢 College Profile":
         d_sub = st.selectbox("Select Subject", get_subjects())
         if st.form_submit_button("Delete Subject", type="primary"):
             if d_sub:
-                conn = sqlite3.connect(DB_NAME)
-                conn.execute("DELETE FROM subjects WHERE subject_name=?", (d_sub,))
-                conn.commit(); conn.close()
+                with engine.begin() as conn:
+                    conn.execute(text(f"DELETE FROM {t_subjects} WHERE subject_name=:s"), {"s": d_sub})
                 st.success("Removed.")
                 st.rerun()
