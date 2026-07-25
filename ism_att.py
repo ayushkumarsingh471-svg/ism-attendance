@@ -368,7 +368,13 @@ div[role="radiogroup"]:not(section[data-testid="stSidebar"] div[role="radiogroup
 # --- 2. CLOUD DATABASE CONNECTION (Neon DB / PostgreSQL) ---
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
-    st.error("❌ DATABASE_URL environment variable is missing! Please set it in Render settings.")
+    try:
+        DATABASE_URL = st.secrets["DATABASE_URL"]
+    except:
+        pass
+
+if not DATABASE_URL:
+    st.error("❌ DATABASE_URL is missing! Please set it in environment variables or Streamlit secrets.")
     st.stop()
 
 if DATABASE_URL.startswith("postgres://"):
@@ -526,8 +532,6 @@ t_attendance = f"{safe_uid}_attendance"
 t_settings = f"{safe_uid}_settings"
 t_details = f"{safe_uid}_student_details"
 
-LOGO_FILE = f"logo_{USER_ID}.png"
-
 def init_user_db():
     with engine.begin() as conn:
         conn.execute(text(f'CREATE TABLE IF NOT EXISTS {t_students} (id SERIAL PRIMARY KEY, reg_no TEXT UNIQUE, roll_no TEXT, name TEXT)'))
@@ -543,6 +547,10 @@ def init_user_db():
             res_type TEXT,
             photo_data TEXT
         )'''))
+        try:
+            conn.execute(text(f'ALTER TABLE {t_details} ADD COLUMN IF NOT EXISTS photo_data TEXT'))
+        except:
+            pass
         
         res = conn.execute(text(f"SELECT COUNT(*) FROM {t_subjects}")).fetchone()[0]
         if res == 0:
@@ -579,30 +587,31 @@ def set_setting(key, value):
     with engine.begin() as conn:
         conn.execute(text(f"INSERT INTO {t_settings} (key, value) VALUES (:k, :v) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"), {"k": key, "v": value})
 
+def get_college_logo():
+    return get_setting('college_logo', '')
+
 def get_subjects():
     with engine.begin() as conn:
         rows = conn.execute(text(f"SELECT subject_name FROM {t_subjects} ORDER BY subject_name")).fetchall()
     return [r[0] for r in rows] if rows else ["No Subjects Found"]
 
-def get_image_base64(img_path):
-    try:
-        with open(img_path, "rb") as img_file: return base64.b64encode(img_file.read()).decode('utf-8')
-    except: return ""
-
 def get_student_photo_url(reg_no):
     reg_str = str(reg_no).strip()
     if reg_str.endswith('.0'): reg_str = reg_str[:-2]
-    with engine.begin() as conn:
-        res = conn.execute(text(f"SELECT photo_data FROM {t_details} WHERE reg_no=:r"), {"r": reg_str}).fetchone()
-    if res and res[0]:
-        return res[0]
+    try:
+        with engine.begin() as conn:
+            res = conn.execute(text(f"SELECT photo_data FROM {t_details} WHERE reg_no=:r"), {"r": reg_str}).fetchone()
+        if res and res[0]:
+            return res[0]
+    except:
+        pass
     return "https://cdn-icons-png.flaticon.com/512/3135/3135715.png"
 
 # --- HEADER SECTION ---
+logo_b64_str = get_college_logo()
 logo_html = ""
-if os.path.exists(LOGO_FILE):
-    logo_base64 = get_image_base64(LOGO_FILE)
-    logo_html = f"<img src='data:image/png;base64,{logo_base64}' style='max-width:80px; max-height:80px; object-fit:contain; margin-right:15px; border-radius:8px;'>"
+if logo_b64_str:
+    logo_html = f"<img src='{logo_b64_str}' style='max-width:80px; max-height:80px; object-fit:contain; margin-right:15px; border-radius:8px;'>"
 
 c_name = get_setting('college_name', 'INTERNATIONAL SCHOOL OF MANAGEMENT (ISM)')
 c_sub = get_setting('app_subtitle', 'ATTENDANCE MANAGEMENT SYSTEM')
@@ -627,9 +636,8 @@ st.sidebar.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-if os.path.exists(LOGO_FILE):
-    sb_logo_b64 = get_image_base64(LOGO_FILE)
-    st.sidebar.markdown(f"<div style='text-align:center; margin-bottom:8px;'><img src='data:image/png;base64,{sb_logo_b64}' style='max-width:145px; max-height:145px; object-fit:contain; background:white; padding:6px; border-radius:50%; border:3.5px solid #38bdf8; box-shadow:0 0 20px rgba(56,189,248,0.8);'></div>", unsafe_allow_html=True)
+if logo_b64_str:
+    st.sidebar.markdown(f"<div style='text-align:center; margin-bottom:8px;'><img src='{logo_b64_str}' style='max-width:145px; max-height:145px; object-fit:contain; background:white; padding:6px; border-radius:50%; border:3.5px solid #38bdf8; box-shadow:0 0 20px rgba(56,189,248,0.8);'></div>", unsafe_allow_html=True)
 else:
     st.sidebar.markdown("<div style='text-align:center; font-size:60px; margin-bottom:5px;'>🌳</div>", unsafe_allow_html=True)
 
@@ -718,11 +726,12 @@ elif menu == "📝 Mark Attendance":
         col_prof, col_space, col_btn = st.columns([1.2, 0.1, 1.6])
         
         with col_prof:
+            logo_img_tag = f"<img src='{logo_b64_str}' style='width:36px; height:36px; object-fit:contain; background:white; border-radius:50%; padding:2px;'>" if logo_b64_str else "<div style='font-size:24px;'>🌳</div>"
             profile_html = f"""<div class="metric-card-animated" style="background: #ffffff; padding: 12px; border-radius: 20px; box-shadow: 0 15px 35px rgba(0,0,0,0.5); max-width: 310px; margin: 0 auto; border: 3px solid #cbd5e1; position: relative;">
 <div style="width: 45px; height: 8px; background: #0f172a; border-radius: 10px; margin: 0 auto 10px auto; border: 1.5px solid #cbd5e1;"></div>
 <div style="background: linear-gradient(135deg, #fefce8 0%, #ffffff 50%, #f0fdf4 100%); border-radius: 14px; border: 1.5px solid #cbd5e1; overflow: hidden; position: relative; padding-bottom: 10px;">
 <div style="background: linear-gradient(90deg, #15803d 0%, #166534 100%); padding: 8px 6px; display: flex; align-items: center; justify-content: center; gap: 8px; border-bottom: 2.5px solid #f59e0b;">
-{f"<img src='data:image/png;base64,{logo_base64}' style='width:36px; height:36px; object-fit:contain; background:white; border-radius:50%; padding:2px;'>" if os.path.exists(LOGO_FILE) else "<div style='font-size:24px;'>🌳</div>"}
+{logo_img_tag}
 <div style="text-align: left; color: white; line-height: 1.1;">
 <div style="font-size: 11px; font-weight: 900; letter-spacing: 0.3px;">INTERNATIONAL SCHOOL OF</div>
 <div style="font-size: 12px; font-weight: 900; color: #fcd34d;">MANAGEMENT PATNA</div>
@@ -1304,13 +1313,15 @@ elif menu == "🏢 College Profile":
                     st.rerun()
         
     with c4:
-        st.markdown("<h4 style='color:white;'>🖼️ College Logo</h4>", unsafe_allow_html=True)
+        st.markdown("<h4 style='color:white;'>🖼️ College Logo (Cloud Secured)</h4>", unsafe_allow_html=True)
         with st.form("logo_form"):
             logo_file_new = st.file_uploader("Select PNG/JPG", type=["png", "jpg", "jpeg"])
-            if st.form_submit_button("Upload Logo", type="primary"):
+            if st.form_submit_button("Upload Logo to Cloud", type="primary"):
                 if logo_file_new:
-                    with open(LOGO_FILE, "wb") as f: f.write(logo_file_new.getbuffer())
-                    st.success("Updated!")
+                    ext = logo_file_new.name.split('.')[-1].lower()
+                    logo_b64_val = f"data:image/{ext};base64,{base64.b64encode(logo_file_new.getbuffer()).decode('utf-8')}"
+                    set_setting('college_logo', logo_b64_val)
+                    st.success("Logo permanently saved to cloud database!")
                     st.rerun()
                 else: st.error("No file selected.")
         
