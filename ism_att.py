@@ -791,9 +791,8 @@ elif menu == "📝 Mark Attendance":
                                 ON CONFLICT (student_id, subject_id, date) 
                                 DO UPDATE SET status = 'Present'
                             """), {"sid": s_id, "subid": sub_id, "dt": str(target_date)})
-                    st.toast(f"{s_name} Marked PRESENT", icon="🟢")
-                    if st.session_state.current_idx < len(student_list) - 1: st.session_state.current_idx += 1
-                    st.rerun()
+                    if st.session_state.current_idx < len(student_list) - 1: 
+                        st.session_state.current_idx += 1
             with b2:
                 if st.button("🔴 MARK ABSENT (A)", key="absent_btn", type="secondary", use_container_width=True):
                     with engine.begin() as conn:
@@ -806,9 +805,8 @@ elif menu == "📝 Mark Attendance":
                                 ON CONFLICT (student_id, subject_id, date) 
                                 DO UPDATE SET status = 'Absent'
                             """), {"sid": s_id, "subid": sub_id, "dt": str(target_date)})
-                    st.toast(f"{s_name} Marked ABSENT", icon="🔴")
-                    if st.session_state.current_idx < len(student_list) - 1: st.session_state.current_idx += 1
-                    st.rerun()
+                    if st.session_state.current_idx < len(student_list) - 1: 
+                        st.session_state.current_idx += 1
             
             st.markdown("<br>", unsafe_allow_html=True)
             
@@ -837,9 +835,13 @@ elif menu == "📝 Mark Attendance":
             st.markdown("<br>", unsafe_allow_html=True)
             n1, n2 = st.columns(2)
             if n1.button("◀ PREVIOUS", use_container_width=True):
-                if st.session_state.current_idx > 0: st.session_state.current_idx -= 1; st.rerun()
+                if st.session_state.current_idx > 0: 
+                    st.session_state.current_idx -= 1
+                    st.rerun()
             if n2.button("NEXT ▶", use_container_width=True):
-                if st.session_state.current_idx < len(student_list) - 1: st.session_state.current_idx += 1; st.rerun()
+                if st.session_state.current_idx < len(student_list) - 1: 
+                    st.session_state.current_idx += 1
+                    st.rerun()
                 
     else:
         st.warning("No students available. Go to Manage Students to import records.")
